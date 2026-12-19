@@ -104,6 +104,74 @@ describe('tickets', () => {
       expect(res.body.error.message).toMatch(/Cannot move a ticket from 'open' to 'resolved'/);
       expect((await Ticket.findById(t._id)).status).toBe('open');
     });
+
+    // Holds every ticket save until `n` requests have reached it, so concurrent
+    // PATCHes have all read the ticket before any of them writes. This makes
+    // the race happen on every run rather than by chance.
+    function holdSavesUntil(n) {
+      const originalSave = Ticket.prototype.save;
+      let arrived = 0;
+      let release;
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
+      return jest.spyOn(Ticket.prototype, 'save').mockImplementation(async function heldSave(...args) {
+        arrived += 1;
+        if (arrived >= n) release();
+        await gate;
+        return originalSave.apply(this, args);
+      });
+    }
+
+    it('rejects the losing side of two simultaneous conflicting status changes with 409', async () => {
+      const t = await createTicket(bob, project._id);
+      await request(app).patch(`/api/tickets/${t._id}`).set(bob.auth).send({ status: 'in_progress' });
+
+      const spy = holdSavesUntil(2);
+      let responses;
+      try {
+        responses = await Promise.all([
+          request(app).patch(`/api/tickets/${t._id}`).set(bob.auth).send({ status: 'resolved' }),
+          request(app).patch(`/api/tickets/${t._id}`).set(alice.auth).send({ status: 'closed' }),
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+      const winner = responses.find((r) => r.status === 200);
+      const loser = responses.find((r) => r.status === 409);
+      expect(loser.body.error.message).toMatch(/status was changed by someone else/);
+
+      const stored = await Ticket.findById(t._id);
+      expect(stored.status).toBe(winner.body.data.status);
+      expect(['resolved', 'closed']).toContain(stored.status);
+      if (stored.status === 'resolved') expect(stored.resolvedAt).not.toBeNull();
+      else expect(stored.resolvedAt).toBeNull();
+
+      const statusLog = stored.activity.filter((a) => a.field === 'status');
+      expect(statusLog.map((a) => `${a.from}->${a.to}`)).toEqual([
+        'open->in_progress',
+        `in_progress->${stored.status}`,
+      ]);
+    });
+
+    it('does not guard simultaneous updates that leave status alone', async () => {
+      const t = await createTicket(bob, project._id);
+
+      const spy = holdSavesUntil(2);
+      let responses;
+      try {
+        responses = await Promise.all([
+          request(app).patch(`/api/tickets/${t._id}`).set(bob.auth).send({ priority: 'high' }),
+          request(app).patch(`/api/tickets/${t._id}`).set(alice.auth).send({ priority: 'critical' }),
+        ]);
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    });
   });
 
   describe('update', () => {

@@ -154,7 +154,22 @@ async function updateTicket(user, id, changes) {
     else if (ticket.status !== TICKET_STATUS.CLOSED) ticket.resolvedAt = null; // reopened
   }
 
-  await ticket.save();
+  // A status change only saves if the stored status is still the one checked
+  // above; otherwise a concurrent request moved it and this one is stale.
+  const guarded = changes.status !== undefined;
+  if (guarded) ticket.$where = { status: previousStatus };
+
+  try {
+    await ticket.save();
+  } catch (err) {
+    // When nothing matches, Mongoose throws VersionError if the save also
+    // pushed to an array (the activity log), DocumentNotFoundError otherwise.
+    const noMatch =
+      err instanceof mongoose.Error.DocumentNotFoundError || err instanceof mongoose.Error.VersionError;
+    if (!guarded || !noMatch) throw err;
+    if (!(await Ticket.exists({ _id: ticket._id }))) throw ApiError.notFound('Ticket not found');
+    throw ApiError.conflict("This ticket's status was changed by someone else. Reload it and try again.");
+  }
   return getTicket(user, ticket._id);
 }
 
