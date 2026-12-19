@@ -1,0 +1,22 @@
+# Local MongoDB for development.
+# The application itself is run with npm (see README) -- only the database
+# is containerised, so the usual Node/Vite dev loop stays fast.
+services:
+  mongo:
+    image: mongo:7
+    container_name: triagehub-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: triagehub
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mongo-data:

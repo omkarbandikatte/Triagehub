@@ -1,0 +1,120 @@
+@import 'tailwindcss';
+
+/*
+ * Dual theme.
+ * - Default (light): the main workspace. White surfaces, hairline borders.
+ * - `.theme-dark`: the sidebar, the sign-in visual panel and toasts.
+ *
+ * Every utility (bg-panel, text-muted, border-line, ...) reads a CSS variable,
+ * so putting `theme-dark` on an element re-skins everything inside it with
+ * no component changes.
+ *
+ * Status colours are validated per theme with a colour-blindness checker:
+ * light set against #ffffff, dark set against the dark panel. Each status also
+ * always shows an icon + label, so colour is never the only signal.
+ */
+@theme {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* light (default) */
+  --color-canvas: #ffffff;
+  --color-panel: #ffffff;
+  --color-raised: #f7f7f8;
+  --color-hover: #f1f1f3;
+  --color-line: #e7e7ea;
+  --color-line-strong: #d4d4d8;
+  --color-fg: #17171c;
+  --color-muted: #5b5b66;
+  --color-faint: #8b8b96;
+  --color-accent: #6152f5;
+  --color-accent-hover: #5142e6;
+  --color-accent-soft: #efedff;
+
+  --color-st-open: #257de0;
+  --color-st-progress: #c27c00;
+  --color-st-blocked: #d6407e;
+  --color-st-resolved: #0a8f22;
+  --color-st-closed: #6a4ce2;
+
+  --color-danger: #dc3c3d;
+
+  --shadow-card: 0 1px 2px rgb(16 16 24 / 0.04), 0 1px 1px rgb(16 16 24 / 0.02);
+  --shadow-pop: 0 12px 32px -8px rgb(16 16 24 / 0.18), 0 2px 6px rgb(16 16 24 / 0.06);
+
+  --animate-fade-up: fade-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-canvas font-sans text-fg antialiased;
+    font-feature-settings: 'ss01', 'cv11';
+    letter-spacing: -0.005em;
+  }
+  ::selection {
+    @apply bg-accent/20;
+  }
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  [role='tab'] {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+
+  .theme-dark {
+    color-scheme: dark;
+    --color-canvas: #0c0c10;
+    --color-panel: #121217;
+    --color-raised: #1a1a21;
+    --color-hover: #22222b;
+    --color-line: rgb(255 255 255 / 0.08);
+    --color-line-strong: rgb(255 255 255 / 0.14);
+    --color-fg: #ececf1;
+    --color-muted: #a3a3ae;
+    --color-faint: #70707c;
+    --color-accent: #8b7fff;
+    --color-accent-hover: #7a6df5;
+    --color-accent-soft: rgb(139 127 255 / 0.16);
+
+    --color-st-open: #338ced;
+    --color-st-progress: #d28e05;
+    --color-st-blocked: #e24d8b;
+    --color-st-resolved: #0aac23;
+    --color-st-closed: #9887ef;
+    --color-danger: #eb6263;
+    color: var(--color-fg);
+  }
+  .theme-dark input[type='date']::-webkit-calendar-picker-indicator {
+    filter: invert(0.7);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
