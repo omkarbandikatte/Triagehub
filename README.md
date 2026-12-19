@@ -171,7 +171,7 @@ The API tests use **Jest + Supertest** against a throwaway **in-memory MongoDB**
 
 - **Auth:** first user becomes admin, a role sent by the client is ignored, password hashing, duplicate email (409), login with the same error for an unknown email and a wrong password, rejection of missing, bad and revoked tokens
 - **Projects:** member-only visibility, admins see everything, 404 for other teams' projects, owner/admin-only edits, the owner always stays a member, archive filter
-- **Tickets:** sequential numbering, including **10 concurrent creates with no duplicate numbers**; validation; legal and illegal status transitions; `resolvedAt` set and cleared; activity log entries; unchanged values aren't logged; assignee must be a project member; priority sort is by severity; multi-value filters; search by reference; regex characters treated literally; pagination; delete permissions and comment cleanup
+- **Tickets:** sequential numbering, including **10 concurrent creates with no duplicate numbers**; **two simultaneous conflicting status changes give one 200 and one 409** (simultaneous edits that don't touch status are unaffected); validation; legal and illegal status transitions; `resolvedAt` set and cleared; activity log entries; unchanged values aren't logged; assignee must be a project member; priority sort is by severity; multi-value filters; search by reference; regex characters treated literally; pagination; delete permissions and comment cleanup
 - **Comments:** empty comments rejected, outsiders blocked, author/admin-only delete
 - **Dashboard:** counts limited to visible projects, overdue count, mean time to resolve, empty state
 - **Errors:** JSON 404 for unknown routes, 400 for malformed JSON, 400 for malformed ids
@@ -208,18 +208,36 @@ The API tests use **Jest + Supertest** against a throwaway **in-memory MongoDB**
 
 ## AI development experience (Code0)
 
-> _Fill in this section from your own Code0 sessions. For each activity: what you asked Code0, how it helped, what **you** checked independently, and the outcome._
+I used the **[Code0 (CodeZero) VS Code extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0)** with **Claude Code** as its agent. Code0 indexed this repository (87 files, 121 symbols) and drove Claude Code through its own workflow:
+
+1. **Explore:** Code0 answers questions from the indexed codebase.
+2. **Plan:** it writes a plan for a change.
+3. **Approve:** I review the plan and approve it. Nothing is changed before that.
+4. **Build:** it runs the approved tasks on a separate branch, and may only run the commands the plan allows (`npm test` or `npm run build`).
+
+I built the initial application with Claude Code, then used Code0 to review it, find problems and fix them.
+
+You can check the Code0 work in the repository itself:
+- **The commits:** the commits co-authored by `Code-Zero` (`79b245f`, `94753da`, `93e39d9`).
+- **The task records:** each approved task is recorded in [`.code0/tasks/`](.code0/tasks).
+
+I never merged a Code0 change without checking it myself: I read every diff, ran the tests and the build, and checked the behaviour in the browser.
 
 | # | Activity | How Code0 helped | What I verified myself | Outcome |
 |---|---|---|---|---|
-| 1 | _e.g. Understanding the existing codebase_ | | | |
-| 2 | _e.g. Designing the ticket status state machine_ | | | |
-| 3 | _e.g. Writing API tests_ | | | |
-| 4 | _e.g. Debugging an issue_ | | | |
-| 5 | _e.g. Refactoring / code review_ | | | |
+| 1 | **Understanding the code:** how `PATCH /api/tickets/:id` travels from route to database, and how the status workflow is enforced | It searched the index, read 9 files and traced each step: middleware → `authenticate` (re-reads the user from the database) → Zod `validate` (drops unknown fields) → controller → `updateTicket` (404 for non-members, transition check before any change, `resolvedAt` handling) → `save()` (a pre-validate hook sets `priorityRank`). It also raised three risks. The main one: **two simultaneous status changes could both pass the check**, because nothing re-checks the status when saving. | I opened each file and line it cited (`routes/index.js:71`, `utils/constants.js:60-63`, `ticket.service.js:152-155`) and confirmed each claim. I ran the existing illegal-transition test (`tickets.test.js:100`). | I confirmed my understanding of the request flow. Code0 found a real concurrency bug I had missed, which I fixed in activity 2. |
+| 2 | **Fixing the concurrent status-change race** (backend and tests) | It planned two options and recommended a guard on status changes only, rather than Mongoose `optimisticConcurrency`, which would also reject unrelated simultaneous edits. I approved the narrower option. It made `save()` conditional on the status read earlier (`ticket.$where = { status: previousStatus }`), returning **409** to the request that loses (404 if the ticket was deleted). It added two tests that hold both saves so the race happens on every run. While building, it found that **Mongoose throws `VersionError`, not `DocumentNotFoundError`, when the save also adds to an array** (the activity log), and handled both. Following the plan as written would have returned a 500 for every real conflict. | I reviewed the plan before approving it. I checked the `VersionError` claim against `node_modules/mongoose/lib/model.js:526-535`. I ran `npm test` (46/46). **I removed the guard line and the race test failed**, then restored it (46/46 again). | Of two conflicting simultaneous status changes, one now succeeds (200) and one gets 409, with a single activity entry. Other edits are unaffected. Merged in `79b245f` and `94753da`. |
+| 3 | **Handling the 409 in the React client** | It found that both screens already showed the error toast but kept the old, stale data. It planned an `isConflict` check, with a board refresh and a ticket reload on 409. It also pointed out that the server's message ("Reload it and try again") would be misleading once the page reloads by itself. | I read the diff and ran `npm run build`. **Then I tested it with two browser tabs and found a gap: the 409 almost never happens.** Each request is checked against the current stored status. So a stale tab making a move that's no longer allowed gets a **400** ("Cannot move a ticket from 'resolved' to 'blocked'"). The page stayed out of date and kept offering the wrong moves. | The approach was right but covered the wrong case. I gave Code0 the test result and it fixed the gap (activity 4). The activity 4 change replaced this branch, so I didn't merge it. |
+| 4 | **Reloading after any refused status change** | From my finding, it revised the approach: a `reachedServer` check, and a reload after any status change the server refuses (400, 409 or 404). Network failures are excluded, so a dropped connection doesn't replace the ticket page with an error screen. Other properties (priority, assignee, due date) still only show a toast. It also noticed its branch didn't contain activity 3's commit, and said this change replaced it. | I read the diff and ran `npm run build`. I repeated the stale-tab test in a headless browser. On the ticket page, after the toast it reloads to **Resolved** and offers only *Closed / In progress*. On the board, the stale card snaps back and lands in the **Resolved** column. | A stale tab now corrects itself after any refused move, on both the board and the ticket page. Merged in `93e39d9`. |
+
+**What I took away:**
+- **Code0 helps most before writing code.** Its index-backed explanation surfaced a race condition I would not have caught by reading one file at a time.
+- **Plan approval kept me in control.** I chose the narrower fix in activity 2.
+- **Its own checks weren't enough on their own.** Code0 could build and run unit tests, but it couldn't run the app in a browser. My two-tab test found the case its plan missed in activity 3.
 
 ## Design decisions
 
+- **Concurrent status changes can't overwrite each other.** A status change saves only if the stored status is still the one it was checked against, so the request that loses a race gets `409`. In the browser, any refused status change (400/409/404) reloads the ticket or board, so a stale tab corrects itself.
 - **Status changes are enforced on the server.** The UI hides illegal moves, but the API is the real gatekeeper. A client sending `open → resolved` directly gets a `400` that lists the allowed moves.
 - **Atomic ticket numbers.** `$inc` on `Project.ticketCounter` inside `findOneAndUpdate`, backed by a unique `{project, number}` index. Reading "max number + 1" would hand out duplicates under concurrency (there's a test for this).
 - **`priorityRank`.** Sorting the priority string would give `critical < high < low < medium`. A numeric copy, set in a pre-validate hook, makes severity sorting correct and indexable.
