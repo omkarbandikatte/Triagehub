@@ -138,6 +138,10 @@ export default function TicketDetailPage() {
       if (message) toast(message);
     } catch (err) {
       toast(err.message, 'error');
+      // A refused status change usually means this page is stale (someone else
+      // changed it), so reload to show the real status and the moves it allows.
+      // Not when the server is unreachable: a failed reload would replace the page.
+      if ('status' in changes && err.reachedServer) ticket.reload();
     } finally {
       setBusy(false);
     }

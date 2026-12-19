@@ -118,6 +118,9 @@ export default function TicketsPage() {
     } catch (err) {
       tickets.setData(previous);
       toast(err.message, 'error');
+      // A refused move usually means this board is stale (someone else moved
+      // or deleted the ticket), so fetch it again to show the real statuses.
+      if (err.reachedServer) tickets.reload();
     }
   };
 

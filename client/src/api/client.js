@@ -15,6 +15,11 @@ export class ApiRequestError extends Error {
     this.details = details;
   }
 
+  /** False when the server couldn't be reached at all (status 0); true for any HTTP error response. */
+  get reachedServer() {
+    return this.status > 0;
+  }
+
   /** Maps server details ("body.title") to { title: "message" } for forms. */
   fieldErrors() {
     return Object.fromEntries(this.details.map((d) => [d.field.replace(/^(body|query|params)\./, ''), d.message]));
